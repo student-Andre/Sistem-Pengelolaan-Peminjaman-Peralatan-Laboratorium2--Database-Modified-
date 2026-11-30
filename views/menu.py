@@ -31,6 +31,24 @@ def info(teks):
     print("[i]  " + teks)
 
 
+def format_tanggal(nilai, fmt="%d-%m-%Y %H:%M"):
+    if isinstance(nilai, datetime):
+        return nilai.strftime(fmt)
+    if isinstance(nilai, str) and nilai and nilai != "-":
+        for pola in (
+            "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%d %H:%M",
+            "%d-%m-%Y %H:%M",
+        ):
+            try:
+                return datetime.strptime(
+                    nilai, pola
+                ).strftime(fmt)
+            except ValueError:
+                continue
+    return str(nilai) if nilai else "-"
+
+
 def buat_baris(isi, lebar, rata):
     sel = []
     for i, nilai in enumerate(isi):
@@ -108,7 +126,7 @@ def pilih_kondisi(teks):
 
 
 # ==========================================
-# 2. MODUL MAHASISWA (CRUD)
+# 2. MODUL MAHASISWA
 # ==========================================
 
 
@@ -130,17 +148,6 @@ def tampil_mahasiswa(lab):
     )
 
 
-def menu_tambah_mahasiswa(lab):
-    cetak_judul("TAMBAH MAHASISWA")
-    nim = input_teks("NIM    : ").upper()
-    nama = input_teks("Nama   : ")
-    no_hp = input_teks("No HP  : ")
-    jumlah_awal = len(lab.data_mahasiswa)
-    lab.tambah_mahasiswa(nim, nama, no_hp)
-    if len(lab.data_mahasiswa) > jumlah_awal:
-        sukses(f"Mahasiswa {nama} berhasil ditambahkan")
-
-
 def menu_status_mahasiswa(lab):
     cetak_judul("UBAH STATUS MAHASISWA")
     nim = input_teks("NIM : ").upper()
@@ -152,30 +159,38 @@ def menu_status_mahasiswa(lab):
     info(f"{mhs.nama} saat ini {status}")
     print("    [1] Aktifkan    [2] Nonaktifkan")
     pilih = input("  Pilih : ").strip()
-    if pilih == "1":
-        mhs.set_status_aktif(True)
+    if pilih in ("1", "2"):
+        aktif_baru = pilih == "1"
+        mhs.set_status_aktif(aktif_baru)
+
+        try:
+            from controllers.db_manager import (
+                DatabaseManager,
+            )
+
+            conn = DatabaseManager.get_connection()
+            cursor = conn.cursor()
+            status_db = (
+                "aktif" if aktif_baru else "tidak aktif"
+            )
+            cursor.execute(
+                "UPDATE mahasiswa SET status_aktif = %s WHERE nim = %s",
+                (status_db, nim),
+            )
+            conn.commit()
+            cursor.close()
+            conn.close()
+        except Exception as e:
+            gagal(f"Gagal sinkronkan status ke DB: {e}")
+            return
+
+        label = "AKTIF" if aktif_baru else "NONAKTIF"
         lab.catat_log(
-            f"Mahasiswa {mhs.nama} ({nim}) diaktifkan"
+            f"Mahasiswa {mhs.nama} ({nim}) diubah menjadi {label}"
         )
-        sukses("Status diubah menjadi AKTIF")
-    elif pilih == "2":
-        mhs.set_status_aktif(False)
-        lab.catat_log(
-            f"Mahasiswa {mhs.nama} ({nim}) dinonaktifkan"
-        )
-        sukses("Status diubah menjadi NONAKTIF")
+        sukses(f"Status diubah menjadi {label}")
     else:
         gagal("Pilihan tidak valid")
-
-
-def menu_hapus_mahasiswa(lab):
-    cetak_judul("HAPUS MAHASISWA")
-    nim = input_teks("NIM yang dihapus : ").upper()
-    if nim not in lab.data_mahasiswa:
-        gagal("NIM tidak ditemukan")
-        return
-    if lab.hapus_mahasiswa(nim):
-        sukses("Mahasiswa berhasil dihapus")
 
 
 def menu_cari_mahasiswa(lab):
@@ -204,8 +219,49 @@ def menu_cari_mahasiswa(lab):
         info("Mahasiswa tidak ditemukan")
 
 
+def menu_riwayat_mahasiswa(lab):
+    cetak_judul("RIWAYAT PEMINJAMAN MAHASISWA")
+    kata_kunci = input_teks(
+        "NIM / Nama (bisa banyak, pisah koma/spasi) : "
+    )
+
+    hasil = lab.get_riwayat_peminjaman_mahasiswa(kata_kunci)
+    print()
+
+    if not hasil:
+        info("Mahasiswa tidak ditemukan.")
+        return
+
+    info(f"Ditemukan {len(hasil)} mahasiswa")
+    print()
+
+    for item in hasil.values():
+        mhs = item["mahasiswa"]
+        daftar_trx = item["transaksi"]
+        status_mhs = (
+            "AKTIF" if mhs.is_aktif() else "NONAKTIF"
+        )
+
+        garis("-")
+        print(
+            f"Mahasiswa : {mhs.nama} ({mhs.nim}) [{status_mhs}]"
+        )
+        print(f"No HP     : {mhs.no_hp}")
+
+        if not daftar_trx:
+            info("Belum ada riwayat peminjaman.")
+            print()
+            continue
+
+        print(f"Total Trx : {len(daftar_trx)} transaksi")
+        print()
+        for trx in daftar_trx:
+            tampil_satu_transaksi(trx)
+            print()
+
+
 # ==========================================
-# 3. MODUL KATEGORI ALAT (CRUD)
+# 3. MODUL KATEGORI ALAT
 # ==========================================
 
 
@@ -217,7 +273,7 @@ def tampil_kategori(lab):
 
 
 # ==========================================
-# 4. MODUL PERALATAN & KONDISI (CRUD)
+# 4. MODUL PERALATAN & KONDISI
 # ==========================================
 
 
@@ -290,19 +346,6 @@ def menu_cari_alat(lab):
     tampil_alat(lab, hasil)
 
 
-def menu_tambah_alat(lab):
-    cetak_judul("TAMBAH ALAT")
-    tampil_kategori(lab)
-    kode = input_teks("Kode alat   : ").upper()
-    nama = input_teks("Nama alat   : ")
-    id_kategori = input_teks("ID kategori : ").upper()
-    stok = input_angka("Stok        : ")
-    jumlah_awal = len(lab.data_peralatan)
-    lab.tambah_alat(kode, nama, id_kategori, stok)
-    if len(lab.data_peralatan) > jumlah_awal:
-        sukses(f"Alat {nama} berhasil ditambahkan")
-
-
 def menu_ubah_kondisi(lab):
     cetak_judul("UBAH KONDISI ALAT")
     kode = input_teks("Kode alat : ").upper()
@@ -315,6 +358,36 @@ def menu_ubah_kondisi(lab):
     baru = pilih_kondisi("Kondisi baru:")
     jumlah = input_angka("Jumlah        : ")
     if alat.ubah_kondisi(awal, baru, jumlah):
+        try:
+            from controllers.db_manager import (
+                DatabaseManager,
+            )
+
+            conn = DatabaseManager.get_connection()
+            cursor = conn.cursor()
+            sql = """
+                UPDATE alat
+                SET stok_tersedia = %s,
+                    jumlah_rusak_ringan = %s,
+                    jumlah_rusak_berat = %s
+                WHERE kode_alat = %s
+            """
+            cursor.execute(
+                sql,
+                (
+                    alat.stok_tersedia,
+                    alat.jumlah_rusak_ringan,
+                    alat.jumlah_rusak_berat,
+                    kode,
+                ),
+            )
+            conn.commit()
+            cursor.close()
+            conn.close()
+        except Exception as e:
+            gagal(f"Gagal sinkronkan kondisi ke DB: {e}")
+            return
+
         lab.catat_log(
             f"{kode}: {jumlah} unit dari {awal} menjadi {baru}"
         )
@@ -326,16 +399,6 @@ def menu_ubah_kondisi(lab):
         )
 
 
-def menu_hapus_alat(lab):
-    cetak_judul("HAPUS ALAT")
-    kode = input_teks("Kode alat yang dihapus : ").upper()
-    if kode not in lab.data_peralatan:
-        gagal("Kode alat tidak ditemukan")
-        return
-    if lab.hapus_alat(kode):
-        sukses("Alat berhasil dihapus")
-
-
 # ==========================================
 # 5. MODUL TRANSAKSI
 # ==========================================
@@ -343,9 +406,19 @@ def menu_hapus_alat(lab):
 
 def tampil_satu_transaksi(trx):
     status = trx.status_transaksi.upper()
+    batas = trx.batas_kembali
+    if isinstance(batas, str):
+        try:
+            batas = datetime.strptime(
+                batas, "%Y-%m-%d %H:%M:%S"
+            )
+        except ValueError:
+            batas = None
+
     if (
         trx.status_transaksi == "dipinjam"
-        and datetime.now() > trx.batas_kembali
+        and isinstance(batas, datetime)
+        and datetime.now() > batas
     ):
         status += " (TERLAMBAT)"
     print(
@@ -353,10 +426,10 @@ def tampil_satu_transaksi(trx):
     )
     print(f"Status        : {status}")
     print(
-        f"Tgl pinjam    : {trx.tgl_pinjam.strftime('%d-%m-%Y %H:%M')}"
+        f"Tgl pinjam    : {format_tanggal(trx.tgl_pinjam, '%d-%m-%Y %H:%M')}"
     )
     print(
-        f"Batas kembali : {trx.batas_kembali.strftime('%d-%m-%Y')}"
+        f"Batas kembali : {format_tanggal(trx.batas_kembali, '%d-%m-%Y')}"
     )
     baris = []
     for d in trx.daftar_detail:
@@ -402,7 +475,6 @@ def menu_buat_transaksi(lab):
         gagal("Mahasiswa tidak ditemukan")
         return
 
-    # Input custom durasi peminjaman (menggunakan input_angka agar valid > 0)
     print()
     durasi = input_durasi(
         "Durasi peminjaman (hari) (Maks 7 Hari): "
@@ -424,7 +496,6 @@ def menu_buat_transaksi(lab):
         jumlah = input_angka("Jumlah       : ")
         pinjam[kode] = pinjam.get(kode, 0) + jumlah
 
-    # Kirim parameter durasi ke method buat_transaksi
     trx = lab.buat_transaksi(nim, pinjam, durasi)
     if trx is not None:
         print()
@@ -481,7 +552,7 @@ def menu_pengembalian(lab):
 
 
 # ==========================================
-# 6. MODUL LOG AKTIVITAS
+# 6. MODUL LOG AKTIVITAS & STATISTIK
 # ==========================================
 
 
@@ -500,7 +571,6 @@ def menu_statistik_peminjaman(lab):
     cetak_judul("STATISTIK PEMINJAMAN LABORATORIUM")
     stat = lab.get_statistik_peminjaman()
 
-    # Tampilkan Ringkasan Status Transaksi
     print(" [ RINGKASAN STATUS TRANSAKSI ]")
     print(
         f"   - Transaksi Masih Aktif  : {stat['trx_aktif']}"
@@ -510,13 +580,10 @@ def menu_statistik_peminjaman(lab):
     )
     print()
 
-    # Tampilkan Mahasiswa Paling Sering Meminjam
     print(" [ MAHASISWA PALING SERING MEMINJAM ]")
     if len(stat["mhs_teraktif"]) > 0:
         baris_mhs = []
-        for i, m in enumerate(
-            stat["mhs_teraktif"][:5], 1
-        ):  # Ambil top 5
+        for i, m in enumerate(stat["mhs_teraktif"][:5], 1):
             baris_mhs.append(
                 [
                     i,
@@ -539,13 +606,10 @@ def menu_statistik_peminjaman(lab):
         info("Belum ada data peminjaman mahasiswa.")
     print()
 
-    # Tampilkan Alat yang Paling Sering Dipinjam
     print(" [ ALAT PALING SERING DIPINJAM ]")
     if len(stat["alat_terlaris"]) > 0:
         baris_alat = []
-        for i, a in enumerate(
-            stat["alat_terlaris"][:5], 1
-        ):  # Ambil top 5
+        for i, a in enumerate(stat["alat_terlaris"][:5], 1):
             baris_alat.append(
                 [i, a["nama"], f"{a['total']!s} unit"]
             )
@@ -559,7 +623,7 @@ def menu_statistik_peminjaman(lab):
 
 
 # ==========================================
-# 7. MENU UTAMA & NAVIGASI TERSTRUKTUR (CRUD)
+# 7. MENU UTAMA & NAVIGASI TERSTRUKTUR
 # ==========================================
 
 
@@ -574,7 +638,7 @@ def tampil_menu(lab):
             "DATA MAHASISWA",
             [
                 ("1", "Lihat daftar mahasiswa"),
-                ("2", "Cari mahasiswa"),  # <-- Menu baru
+                ("2", "Cari mahasiswa"),
                 ("3", "Tambah mahasiswa"),
                 ("4", "Edit mahasiswa"),
                 ("5", "Ubah status mahasiswa"),
@@ -584,10 +648,7 @@ def tampil_menu(lab):
         (
             "DATA KATEGORI ALAT",
             [
-                (
-                    "7",
-                    "Lihat daftar kategori",
-                ),  # <-- Nomor bergeser
+                ("7", "Lihat daftar kategori"),
                 ("8", "Tambah kategori"),
                 ("9", "Edit kategori"),
                 ("10", "Hapus kategori"),
@@ -618,6 +679,7 @@ def tampil_menu(lab):
             [
                 ("21", "Log aktivitas"),
                 ("22", "Statistik peminjaman"),
+                ("23", "Export laporan"),
                 ("0", "Keluar"),
             ],
         ),
@@ -662,7 +724,12 @@ def jalankan_menu(lab):
     from views.edit_kategori import menu_edit_kategori
     from views.hapus_kategori import menu_hapus_kategori
     from views.edit_mahasiswa import menu_edit_mahasiswa
+    from views.tambah_mahasiswa import menu_tambah_mahasiswa
+    from views.hapus_mahasiswa import menu_hapus_mahasiswa
     from views.edit_alat import menu_edit_alat
+    from views.tambah_alat import menu_tambah_alat
+    from views.hapus_alat import menu_hapus_alat
+    from views.export_laporan import menu_export_laporan
 
     while True:
         tampil_menu(lab)
@@ -671,9 +738,7 @@ def jalankan_menu(lab):
         if pilih == "1":
             tampil_mahasiswa(lab)
         elif pilih == "2":
-            menu_cari_mahasiswa(
-                lab
-            )  # <-- Handler menu baru
+            menu_cari_mahasiswa(lab)
         elif pilih == "3":
             menu_tambah_mahasiswa(lab)
         elif pilih == "4":
@@ -716,6 +781,8 @@ def jalankan_menu(lab):
             tampil_log(lab)
         elif pilih == "22":
             menu_statistik_peminjaman(lab)
+        elif pilih == "23":
+            menu_export_laporan(lab)
         elif pilih == "0":
             print()
             info("Terima kasih, program selesai.")

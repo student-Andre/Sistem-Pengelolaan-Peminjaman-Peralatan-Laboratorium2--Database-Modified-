@@ -10,9 +10,7 @@ class TransaksiPeminjaman:
         self.__mahasiswa = mahasiswa
         self.__daftar_detail = []
         self.__tgl_pinjam = datetime.now()
-        self.__durasi_hari = (
-            durasi_hari  # Menyimpan durasi custom
-        )
+        self.__durasi_hari = durasi_hari
         self.__batas_kembali = self.hitung_batas_kembali()
         self.__status_transaksi = "dipinjam"
 
@@ -29,19 +27,44 @@ class TransaksiPeminjaman:
         return self.__daftar_detail
 
     @property
+    def durasi_hari(self):
+        return self.__durasi_hari
+
+    @property
     def tgl_pinjam(self):
         return self.__tgl_pinjam
+
+    @tgl_pinjam.setter
+    def tgl_pinjam(self, value):
+        if isinstance(value, str):
+            self.__tgl_pinjam = datetime.strptime(
+                value, "%Y-%m-%d %H:%M:%S"
+            )
+        else:
+            self.__tgl_pinjam = value
 
     @property
     def batas_kembali(self):
         return self.__batas_kembali
 
+    @batas_kembali.setter
+    def batas_kembali(self, value):
+        if isinstance(value, str):
+            self.__batas_kembali = datetime.strptime(
+                value, "%Y-%m-%d %H:%M:%S"
+            )
+        else:
+            self.__batas_kembali = value
+
     @property
     def status_transaksi(self):
         return self.__status_transaksi
 
+    @status_transaksi.setter
+    def status_transaksi(self, value):
+        self.__status_transaksi = value
+
     def hitung_batas_kembali(self):
-        # Menghitung batas kembali berdasarkan durasi custom (dalam hari)
         return self.__tgl_pinjam + timedelta(
             days=self.__durasi_hari
         )
@@ -53,6 +76,25 @@ class TransaksiPeminjaman:
         self.__daftar_detail.append(detail)
         alat.update_stok(jumlah, "pinjam")
         return True
+
+    def tambah_detail_muat(
+        self,
+        alat,
+        jumlah,
+        status_det,
+        kondisi,
+        tgl_kmb,
+        jumlah_dikembalikan=0,
+    ):
+        """Memuat detail transaksi dari MySQL tanpa mengubah stok alat lagi."""
+        detail = DetailPeminjaman(alat, jumlah)
+        detail.muat_data_db(
+            jumlah_dikembalikan,
+            status_det,
+            kondisi,
+            tgl_kmb,
+        )
+        self.__daftar_detail.append(detail)
 
     def update_status_transaksi(self):
         lunas = True
