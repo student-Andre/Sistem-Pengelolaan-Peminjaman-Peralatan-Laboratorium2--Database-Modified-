@@ -1,12 +1,25 @@
 class Peralatan:
-    def __init__(self, kode_alat, nama_alat, kategori, stok_total):
+    def __init__(
+        self,
+        kode_alat,
+        nama_alat,
+        kategori,
+        stok_total,
+        stok_tersedia=None,
+        jumlah_rusak_ringan=0,
+        jumlah_rusak_berat=0,
+    ):
         self.__kode_alat = kode_alat
         self.__nama_alat = nama_alat
         self.__kategori = kategori
         self.__stok_total = stok_total
-        self.__stok_tersedia = stok_total
-        self.__jumlah_rusak_ringan = 0
-        self.__jumlah_rusak_berat = 0
+        self.__stok_tersedia = (
+            stok_tersedia
+            if stok_tersedia is not None
+            else stok_total
+        )
+        self.__jumlah_rusak_ringan = jumlah_rusak_ringan
+        self.__jumlah_rusak_berat = jumlah_rusak_berat
 
     @property
     def kode_alat(self):
@@ -28,13 +41,25 @@ class Peralatan:
     def stok_tersedia(self):
         return self.__stok_tersedia
 
+    @stok_tersedia.setter
+    def stok_tersedia(self, value):
+        self.__stok_tersedia = value
+
     @property
     def jumlah_rusak_ringan(self):
         return self.__jumlah_rusak_ringan
 
+    @jumlah_rusak_ringan.setter
+    def jumlah_rusak_ringan(self, value):
+        self.__jumlah_rusak_ringan = value
+
     @property
     def jumlah_rusak_berat(self):
         return self.__jumlah_rusak_berat
+
+    @jumlah_rusak_berat.setter
+    def jumlah_rusak_berat(self, value):
+        self.__jumlah_rusak_berat = value
 
     def is_tersedia(self, jumlah):
         return jumlah > 0 and self.__stok_tersedia >= jumlah
@@ -49,17 +74,32 @@ class Peralatan:
         elif kondisi == "rusak_berat":
             self.__jumlah_rusak_berat += jumlah
 
-    def ubah_kondisi(self, kondisi_awal, kondisi_baru, jumlah):
+    def ubah_kondisi(
+        self, kondisi_awal, kondisi_baru, jumlah
+    ):
         if kondisi_awal == kondisi_baru:
             return False
-        if kondisi_baru not in ("baik", "rusak_ringan", "rusak_berat"):
+        if kondisi_baru not in (
+            "baik",
+            "rusak_ringan",
+            "rusak_berat",
+        ):
             return False
 
-        if kondisi_awal == "baik" and self.__stok_tersedia >= jumlah:
+        if (
+            kondisi_awal == "baik"
+            and self.__stok_tersedia >= jumlah
+        ):
             self.__stok_tersedia -= jumlah
-        elif kondisi_awal == "rusak_ringan" and self.__jumlah_rusak_ringan >= jumlah:
+        elif (
+            kondisi_awal == "rusak_ringan"
+            and self.__jumlah_rusak_ringan >= jumlah
+        ):
             self.__jumlah_rusak_ringan -= jumlah
-        elif kondisi_awal == "rusak_berat" and self.__jumlah_rusak_berat >= jumlah:
+        elif (
+            kondisi_awal == "rusak_berat"
+            and self.__jumlah_rusak_berat >= jumlah
+        ):
             self.__jumlah_rusak_berat -= jumlah
         else:
             return False
@@ -75,7 +115,10 @@ class Peralatan:
 
     def set_stok_total(self, stok_baru):
         selisih = stok_baru - self.__stok_total
-        if stok_baru <= 0 or self.__stok_tersedia + selisih < 0:
+        if (
+            stok_baru <= 0
+            or self.__stok_tersedia + selisih < 0
+        ):
             return False
         self.__stok_total = stok_baru
         self.__stok_tersedia += selisih

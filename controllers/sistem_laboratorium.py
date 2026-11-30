@@ -1,4 +1,3 @@
-import os
 from datetime import datetime
 
 from models import (
@@ -9,6 +8,7 @@ from models import (
     LogActivity,
 )
 
+from controllers.db_manager import DatabaseManager
 from controllers.file_manager import FileManager
 from data_dummy import (
     buat_kategori,
@@ -25,71 +25,52 @@ class SistemLaboratorium:
         self.__data_kategori = {}
         self.__data_transaksi = {}
         self.__logs = []
-        self.data_dir = "data"
 
-        # 1. Pastikan folder data ada
-        FileManager.pastikan_folder_ada(self.data_dir)
+        # 1. Muat seluruh data yang sudah ada di MySQL
+        self.muat_semua_data()
 
-        # 2. Cek apakah seluruh file utama (termasuk transaksi & detail) sudah lengkap dan tidak kosong
-        path_mhs = os.path.join(
-            self.data_dir, "mahasiswa.txt"
-        )
-        path_kat = os.path.join(
-            self.data_dir, "kategori.txt"
-        )
-        path_alt = os.path.join(self.data_dir, "alat.txt")
-        path_trx = os.path.join(
-            self.data_dir, "transaksi.txt"
-        )
-        path_det = os.path.join(
-            self.data_dir, "detail_transaksi.txt"
+        # 2. Jika database masih kosong, isi data awal dari data_dummy.py
+        db_kosong = (
+            len(self.__data_kategori) == 0
+            and len(self.__data_mahasiswa) == 0
+            and len(self.__data_peralatan) == 0
         )
 
-        file_belum_lengkap = (
-            not os.path.exists(path_mhs)
-            or os.path.getsize(path_mhs) == 0
-            or not os.path.exists(path_kat)
-            or os.path.getsize(path_kat) == 0
-            or not os.path.exists(path_alt)
-            or os.path.getsize(path_alt) == 0
-            or not os.path.exists(path_trx)
-            or os.path.getsize(path_trx) == 0
-            or not os.path.exists(path_det)
-            or os.path.getsize(path_det) == 0
-        )
-
-        if file_belum_lengkap:
+        if db_kosong:
             print(
-                "[Info] Data file teks belum lengkap atau kosong. Mengisi data awal dari data_dummy.py..."
+                "[Info] Database masih kosong. Mengisi data awal dari data_dummy.py..."
             )
+            kategori_awal = (
+                daftar_kategori
+                if daftar_kategori
+                else buat_kategori()
+            )
+            for k in kategori_awal:
+                self.tambah_kategori(
+                    k.id_kategori, k.nama_kategori
+                )
 
-            # Masukkan kategori awal
-            if daftar_kategori:
-                for k in daftar_kategori:
-                    self.__data_kategori[k.id_kategori] = k
-                self.simpan_data_kategori()
-            else:
-                for k in buat_kategori():
-                    self.__data_kategori[k.id_kategori] = k
-                self.simpan_data_kategori()
-
-            # Panggil fungsi dummy untuk mengisi seluruh file teks secara otomatis (termasuk transaksi)
+            # Panggil fungsi dummy (otomatis ter-insert ke MySQL via method controller)
             isi_peralatan(self)
             isi_mahasiswa(self)
             isi_transaksi(self)
 
-            # Catat log awal bahwa sistem diinisialisasi dari dummy
             self.catat_log(
-                "Sistem diinisialisasi dengan data dummy awal."
+                "Sistem diinisialisasi dengan data dummy awal ke database SQL."
             )
             print(
-                "[Info] Data awal (Mahasiswa, Kategori, Alat, Transaksi, Detail) berhasil disimpan permanen!"
+                "[Info] Data awal (Mahasiswa, Kategori, Alat, Transaksi, Detail) berhasil disimpan permanen ke MySQL!"
             )
         else:
             if daftar_kategori:
                 for k in daftar_kategori:
-                    self.__data_kategori[k.id_kategori] = k
-            self.muat_semua_data()
+                    if (
+                        k.id_kategori
+                        not in self.__data_kategori
+                    ):
+                        self.tambah_kategori(
+                            k.id_kategori, k.nama_kategori
+                        )
 
     @property
     def data_mahasiswa(self):
@@ -112,224 +93,151 @@ class SistemLaboratorium:
         return self.__logs
 
     def muat_semua_data(self):
-        """Memuat seluruh data dari folder data/ ke dalam memori aplikasi."""
-        # 1. Memuat Data Mahasiswa dari mahasiswa.txt
-        # Format file: NIM|nama|no_hp
-        data_mhs = FileManager.muat_file("mahasiswa.txt")
-        for idx, line in data_mhs:
-            parts = line.split("|")
-            if len(parts) >= 3:
-                nim, nama, no_hp = (
-                    parts[0].strip(),
-                    parts[1].strip(),
-                    parts[2].strip(),
+        """Memuat seluruh data dari database MySQL ke dalam memori aplikasi."""
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        try:
+            # 1. Muat Data Mahasiswa
+            cursor.execute("SELECT * FROM mahasiswa")
+            for row in cursor.fetchall():
+                status_aktif = (
+                    row["status_aktif"] == "aktif"
                 )
-                self.__data_mahasiswa[nim] = Mahasiswa(
-                    nim, nama, no_hp
-                )
-            else:
-                print(
-                    f"[Peringatan] Format tidak valid pada mahasiswa.txt baris {idx}, baris dilewati."
-                )
-        # 2. Load Kategori (Format: id_kategori|nama_kategori)
-        data_kat = FileManager.muat_file("kategori.txt")
-        for idx, line in data_kat:
-            parts = line.split("|")
-            if len(parts) >= 2:
-                id_kat, nama_kat = (
-                    parts[0].strip(),
-                    parts[1].strip(),
-                )
-                self.__data_kategori[id_kat] = Kategori(
-                    id_kat, nama_kat
-                )
-            else:
-                print(
-                    f"[Peringatan] Format tidak valid pada kategori.txt baris {idx}, baris dilewati."
+                self.__data_mahasiswa[row["nim"]] = (
+                    Mahasiswa(
+                        row["nim"],
+                        row["nama"],
+                        row["no_hp"],
+                        status_aktif,
+                    )
                 )
 
-        # 3. Load Alat (Format: kode_alat|nama_alat|id_kategori|stok_total|stok_tersedia)
-        data_alt = FileManager.muat_file("alat.txt")
-        for idx, line in data_alt:
-            parts = line.split("|")
-            if len(parts) >= 5:
-                (
-                    kode,
-                    nama,
-                    id_kat,
-                    stok_total,
-                    stok_tersedia,
-                ) = (
-                    parts[0].strip(),
-                    parts[1].strip(),
-                    parts[2].strip(),
-                    int(parts[3].strip()),
-                    int(parts[4].strip()),
+            # 2. Muat Data Kategori
+            cursor.execute("SELECT * FROM kategori")
+            for row in cursor.fetchall():
+                self.__data_kategori[row["id_kategori"]] = (
+                    Kategori(
+                        row["id_kategori"],
+                        row["nama_kategori"],
+                    )
                 )
-                kategori = self.__data_kategori.get(id_kat)
+
+            # 3. Muat Data Alat (termasuk stok_tersedia & kondisi rusak)
+            cursor.execute("SELECT * FROM alat")
+            for row in cursor.fetchall():
+                kategori = self.__data_kategori.get(
+                    row["id_kategori"]
+                )
                 if kategori:
-                    alat = Peralatan(
-                        kode, nama, kategori, stok_total
+                    self.__data_peralatan[
+                        row["kode_alat"]
+                    ] = Peralatan(
+                        kode_alat=row["kode_alat"],
+                        nama_alat=row["nama_alat"],
+                        kategori=kategori,
+                        stok_total=row["stok_total"],
+                        stok_tersedia=row["stok_tersedia"],
+                        jumlah_rusak_ringan=row.get(
+                            "jumlah_rusak_ringan", 0
+                        ),
+                        jumlah_rusak_berat=row.get(
+                            "jumlah_rusak_berat", 0
+                        ),
                     )
-                    # Sesuaikan jika class Peralatan memiliki atribut stok tersedia tersendiri
-                    self.__data_peralatan[kode] = alat
-            else:
-                print(
-                    f"[Peringatan] Format tidak valid pada alat.txt baris {idx}, baris dilewati."
-                )
 
-        # 4. Load Transaksi Peminjaman (Format: id_transaksi|nim|tgl_pinjam|batas_kembali|status_transaksi)
-        data_trx = FileManager.muat_file("transaksi.txt")
-        for idx, line in data_trx:
-            parts = line.split("|")
-            if len(parts) >= 5:
-                (
-                    id_trx,
-                    nim,
-                    tgl_pinjam,
-                    batas_kembali,
-                    status_trx,
-                ) = (
-                    parts[0].strip(),
-                    parts[1].strip(),
-                    parts[2].strip(),
-                    parts[3].strip(),
-                    parts[4].strip(),
-                )
-                mhs = self.__data_mahasiswa.get(nim)
+            # 4. Muat Data Transaksi Peminjaman
+            cursor.execute(
+                "SELECT * FROM transaksi_peminjaman"
+            )
+            for row in cursor.fetchall():
+                mhs = self.__data_mahasiswa.get(row["nim"])
                 if mhs:
-                    # Inisialisasi objek transaksi (sesuaikan parameter dengan class Anda)
                     transaksi = TransaksiPeminjaman(
-                        id_trx, mhs
+                        row["id_transaksi"],
+                        mhs,
+                        row["durasi_hari"],
                     )
-                    transaksi.tgl_pinjam = tgl_pinjam
-                    transaksi.batas_kembali = batas_kembali
-                    transaksi.status_transaksi = status_trx
-                    self.__data_transaksi[id_trx] = (
-                        transaksi
-                    )
-            else:
-                print(
-                    f"[Peringatan] Format tidak valid pada transaksi.txt baris {idx}, baris dilewati."
-                )
+                    transaksi.tgl_pinjam = row["tgl_pinjam"]
+                    transaksi.batas_kembali = row[
+                        "batas_kembali"
+                    ]
+                    transaksi.status_transaksi = row[
+                        "status_transaksi"
+                    ]
+                    self.__data_transaksi[
+                        row["id_transaksi"]
+                    ] = transaksi
 
-        # 5. Load Detail Transaksi (Format: id_transaksi|kode_alat|jumlah_pinjam|status_detail|kondisi_kembali|tgl_kembali)
-        data_det = FileManager.muat_file(
-            "detail_transaksi.txt"
-        )
-        for idx, line in data_det:
-            parts = line.split("|")
-            if len(parts) >= 6:
-                (
-                    id_trx,
-                    kode_alat,
-                    jumlah,
-                    status_det,
-                    kondisi,
-                    tgl_kmb,
-                ) = (
-                    parts[0].strip(),
-                    parts[1].strip(),
-                    int(parts[2].strip()),
-                    parts[3].strip(),
-                    parts[4].strip(),
-                    parts[5].strip(),
-                )
+            # 5. Muat Data Detail Peminjaman
+            cursor.execute(
+                "SELECT * FROM detail_peminjaman ORDER BY id_detail ASC"
+            )
+            for row in cursor.fetchall():
                 transaksi = self.__data_transaksi.get(
-                    id_trx
+                    row["id_transaksi"]
                 )
-                alat = self.__data_peralatan.get(kode_alat)
-
+                alat = self.__data_peralatan.get(
+                    row["kode_alat"]
+                )
                 if transaksi and alat:
-                    # Masukkan detail ke dalam transaksi yang sesuai
                     transaksi.tambah_detail_muat(
-                        alat,
-                        jumlah,
-                        status_det,
-                        kondisi,
-                        tgl_kmb,
+                        alat=alat,
+                        jumlah=row["jumlah"],
+                        status_det=row["status_detail"],
+                        kondisi=row["kondisi_kembali"],
+                        tgl_kmb=row["tgl_kembali"],
+                        jumlah_dikembalikan=row[
+                            "jumlah_dikembalikan"
+                        ],
                     )
-            else:
-                print(
-                    f"[Peringatan] Format tidak valid pada detail_transaksi.txt baris {idx}, baris dilewati."
-                )
-        # (Nanti Anda bisa menambahkan pemuatan alat.txt dan transaksi.txt di sini dengan pola serupa)
 
-    def simpan_data_mahasiswa(self):
-        """Menyimpan seluruh dictionary mahasiswa ke file mahasiswa.txt"""
-        daftar_str = []
-        for mhs in self.__data_mahasiswa.values():
-            baris = f"{mhs.nim}|{mhs.nama}|{mhs.no_hp}"
-            daftar_str.append(baris)
-        FileManager.simpan_file("mahasiswa.txt", daftar_str)
+            # 6. Muat Log Activity
+            cursor.execute(
+                "SELECT * FROM log_activity ORDER BY id_log ASC"
+            )
+            for row in cursor.fetchall():
+                log_obj = LogActivity(row["aktivitas"])
+                if hasattr(log_obj, "waktu"):
+                    log_obj.waktu = row["waktu"]
+                self.__logs.append(log_obj)
 
-    def simpan_data_kategori(self):
-        """Menyimpan seluruh data kategori ke file kategori.txt"""
-        daftar_str = []
-        for kat in self.__data_kategori.values():
-            baris = f"{kat.id_kategori}|{kat.nama_kategori}"
-            daftar_str.append(baris)
-        FileManager.simpan_file("kategori.txt", daftar_str)
+        finally:
+            cursor.close()
+            conn.close()
 
-    def simpan_data_alat(self):
-        """Menyimpan seluruh data peralatan ke file alat.txt"""
-        daftar_str = []
-        for alat in self.__data_peralatan.values():
-            # Sesuaikan dengan atribut yang ada pada class Peralatan Anda
-            baris = f"{alat.kode_alat}|{alat.nama_alat}|{alat.kategori.id_kategori}|{alat.stok_total}|{alat.stok_tersedia if hasattr(alat, 'stok_tersedia') else alat.stok_total}"
-            daftar_str.append(baris)
-        FileManager.simpan_file("alat.txt", daftar_str)
-
-    def simpan_data_transaksi(self):
-        """Menyimpan seluruh data transaksi ke file transaksi.txt"""
-        daftar_str = []
-        for trx in self.__data_transaksi.values():
-            # Format: id_transaksi|nim|tgl_pinjam|batas_kembali|status_transaksi
-            baris = f"{trx.id_transaksi}|{trx.mahasiswa.nim}|{trx.tgl_pinjam}|{trx.batas_kembali}|{trx.status_transaksi}"
-            daftar_str.append(baris)
-        FileManager.simpan_file("transaksi.txt", daftar_str)
-
-    def simpan_data_detail_transaksi(self):
-        """Menyimpan seluruh detail transaksi ke file detail_transaksi.txt"""
-        daftar_str = []
-        for trx in self.__data_transaksi.values():
-            for detail in trx.daftar_detail:
-                # Format: id_transaksi|kode_alat|jumlah_pinjam|status_detail|kondisi_kembali|tgl_kembali
-                tgl_kmb = (
-                    detail.tanggal_kembali
-                    if detail.tanggal_kembali
-                    else "-"
-                )
-                kondisi = (
-                    detail.kondisi_kembali
-                    if detail.kondisi_kembali
-                    else "-"
-                )
-                status_det = (
-                    detail.status 
-                    if hasattr(detail, 'status') 
-                    else "dipinjam"
-                )
-                
-                baris = f"{trx.id_transaksi}|{detail.alat.kode_alat}|{detail.jumlah_pinjam}|{status_det}|{kondisi}|{tgl_kmb}"
-                daftar_str.append(baris)
-        FileManager.simpan_file(
-            "detail_transaksi.txt", daftar_str
-        )
-
+    # =========================================================================
+    # CRUD MAHASISWA
+    # =========================================================================
     def tambah_mahasiswa(self, nim, nama, no_hp):
         if nim in self.__data_mahasiswa:
             print("[X]  NIM sudah terdaftar")
             return False
 
-        self.__data_mahasiswa[nim] = Mahasiswa(
-            nim, nama, no_hp
-        )
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            sql = """
+                INSERT INTO mahasiswa (nim, nama, no_hp, status_aktif)
+                VALUES (%s, %s, %s, %s)
+            """
+            cursor.execute(sql, (nim, nama, no_hp, "aktif"))
+            conn.commit()
 
-        # Simpan perubahan secara permanen ke file teks
-        self.simpan_data_mahasiswa()
-        self.catat_log(f"Tambah mahasiswa {nama} ({nim})")
-        return True
+            self.__data_mahasiswa[nim] = Mahasiswa(
+                nim, nama, no_hp, True
+            )
+            self.catat_log(
+                f"Tambah mahasiswa {nama} ({nim})"
+            )
+            return True
+        except Exception as e:
+            conn.rollback()
+            print(f"[X]  Gagal menambah mahasiswa: {e}")
+            return False
+        finally:
+            cursor.close()
+            conn.close()
 
     def hapus_mahasiswa(self, nim):
         if nim not in self.__data_mahasiswa:
@@ -344,28 +252,63 @@ class SistemLaboratorium:
                 )
                 return False
 
-        nama = self.__data_mahasiswa[nim].nama
-        del self.__data_mahasiswa[nim]
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM mahasiswa WHERE nim = %s",
+                (nim,),
+            )
+            conn.commit()
 
-        # Perbarui file teks setelah penghapusan
-        self.simpan_data_mahasiswa()
-        self.catat_log(f"Hapus mahasiswa {nama} ({nim})")
-        return True
+            nama = self.__data_mahasiswa[nim].nama
+            del self.__data_mahasiswa[nim]
+            self.catat_log(
+                f"Hapus mahasiswa {nama} ({nim})"
+            )
+            return True
+        except Exception as e:
+            conn.rollback()
+            print(
+                f"[X]  Gagal menghapus mahasiswa (masih memiliki riwayat transaksi): {e}"
+            )
+            return False
+        finally:
+            cursor.close()
+            conn.close()
 
     def edit_mahasiswa(self, nim, nama_baru, no_hp_baru):
         mhs = self.__data_mahasiswa.get(nim)
         if mhs is None:
             print("[X]  NIM tidak ditemukan")
             return False
-        if nama_baru:
-            mhs.set_nama(nama_baru)
-        if no_hp_baru:
-            mhs.set_no_hp(no_hp_baru)
 
-        # Perbarui file teks setelah pengeditan
-        self.simpan_data_mahasiswa()
-        self.catat_log(f"Edit mahasiswa {mhs.nama} ({nim})")
-        return True
+        nama_final = nama_baru if nama_baru else mhs.nama
+        hp_final = no_hp_baru if no_hp_baru else mhs.no_hp
+
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            sql = "UPDATE mahasiswa SET nama = %s, no_hp = %s WHERE nim = %s"
+            cursor.execute(sql, (nama_final, hp_final, nim))
+            conn.commit()
+
+            if nama_baru:
+                mhs.set_nama(nama_baru)
+            if no_hp_baru:
+                mhs.set_no_hp(no_hp_baru)
+
+            self.catat_log(
+                f"Edit mahasiswa {mhs.nama} ({nim})"
+            )
+            return True
+        except Exception as e:
+            conn.rollback()
+            print(f"[X]  Gagal mengedit mahasiswa: {e}")
+            return False
+        finally:
+            cursor.close()
+            conn.close()
 
     def cari_mahasiswa(self, keyword):
         keyword = keyword.lower()
@@ -379,6 +322,9 @@ class SistemLaboratorium:
                 hasil.append(mhs)
         return hasil
 
+    # =========================================================================
+    # CRUD KATEGORI
+    # =========================================================================
     def tambah_kategori(self, id_kategori, nama):
         if id_kategori in self.__data_kategori:
             print("[X]  ID kategori sudah ada")
@@ -387,17 +333,28 @@ class SistemLaboratorium:
             if k.nama_kategori.lower() == nama.lower():
                 print("[X]  Nama kategori sudah ada")
                 return False
-        self.__data_kategori[id_kategori] = Kategori(
-            id_kategori, nama
-        )
 
-        # Simpan permanen ke file kategori.txt
-        self.simpan_data_kategori()
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            sql = "INSERT INTO kategori (id_kategori, nama_kategori) VALUES (%s, %s)"
+            cursor.execute(sql, (id_kategori, nama))
+            conn.commit()
 
-        self.catat_log(
-            f"Tambah kategori {nama} ({id_kategori})"
-        )
-        return True
+            self.__data_kategori[id_kategori] = Kategori(
+                id_kategori, nama
+            )
+            self.catat_log(
+                f"Tambah kategori {nama} ({id_kategori})"
+            )
+            return True
+        except Exception as e:
+            conn.rollback()
+            print(f"[X]  Gagal menambah kategori: {e}")
+            return False
+        finally:
+            cursor.close()
+            conn.close()
 
     def edit_kategori(self, id_kategori, nama_baru):
         kategori = self.__data_kategori.get(id_kategori)
@@ -412,16 +369,27 @@ class SistemLaboratorium:
             ):
                 print("[X]  Nama kategori sudah ada")
                 return False
-        lama = kategori.nama_kategori
-        kategori.set_nama(nama_baru)
 
-        # Simpan permanen ke file kategori.txt
-        self.simpan_data_kategori()
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            sql = "UPDATE kategori SET nama_kategori = %s WHERE id_kategori = %s"
+            cursor.execute(sql, (nama_baru, id_kategori))
+            conn.commit()
 
-        self.catat_log(
-            f"Edit kategori {id_kategori}: {lama} menjadi {nama_baru}"
-        )
-        return True
+            lama = kategori.nama_kategori
+            kategori.set_nama(nama_baru)
+            self.catat_log(
+                f"Edit kategori {id_kategori}: {lama} menjadi {nama_baru}"
+            )
+            return True
+        except Exception as e:
+            conn.rollback()
+            print(f"[X]  Gagal mengedit kategori: {e}")
+            return False
+        finally:
+            cursor.close()
+            conn.close()
 
     def hapus_kategori(self, id_kategori):
         kategori = self.__data_kategori.get(id_kategori)
@@ -434,15 +402,68 @@ class SistemLaboratorium:
                     + alat.nama_alat
                 )
                 return False
-        del self.__data_kategori[id_kategori]
 
-        # Simpan permanen ke file kategori.txt
-        self.simpan_data_kategori()
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM kategori WHERE id_kategori = %s",
+                (id_kategori,),
+            )
+            conn.commit()
 
-        self.catat_log(
-            f"Hapus kategori {kategori.nama_kategori} ({id_kategori})"
-        )
-        return True
+            del self.__data_kategori[id_kategori]
+            self.catat_log(
+                f"Hapus kategori {kategori.nama_kategori} ({id_kategori})"
+            )
+            return True
+        except Exception as e:
+            conn.rollback()
+            print(f"[X]  Gagal menghapus kategori: {e}")
+            return False
+        finally:
+            cursor.close()
+            conn.close()
+
+    # =========================================================================
+    # CRUD PERALATAN
+    # =========================================================================
+    def tambah_alat(self, kode, nama, id_kategori, stok):
+        if id_kategori not in self.__data_kategori:
+            print("[X]  Kategori tidak ditemukan")
+            return False
+        if kode in self.__data_peralatan:
+            print("[X]  Kode alat sudah ada")
+            return False
+
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            sql = """
+                INSERT INTO alat
+                (kode_alat, nama_alat, id_kategori, stok_total, stok_tersedia, jumlah_rusak_ringan, jumlah_rusak_berat)
+                VALUES (%s, %s, %s, %s, %s, 0, 0)
+            """
+            cursor.execute(
+                sql, (kode, nama, id_kategori, stok, stok)
+            )
+            conn.commit()
+
+            kategori = self.__data_kategori[id_kategori]
+            self.__data_peralatan[kode] = Peralatan(
+                kode, nama, kategori, stok
+            )
+            self.catat_log(
+                f"Tambah alat {nama} ({kode}) stok {stok}"
+            )
+            return True
+        except Exception as e:
+            conn.rollback()
+            print(f"[X]  Gagal menambah alat: {e}")
+            return False
+        finally:
+            cursor.close()
+            conn.close()
 
     def edit_alat(
         self, kode, nama_baru, id_kategori_baru, stok_baru
@@ -459,6 +480,10 @@ class SistemLaboratorium:
             if kategori is None:
                 print("[X]  Kategori tidak ditemukan")
                 return False
+
+        stok_total_lama = alat.stok_total
+        stok_tersedia_lama = alat.stok_tersedia
+
         if (
             stok_baru is not None
             and not alat.set_stok_total(stok_baru)
@@ -467,37 +492,54 @@ class SistemLaboratorium:
                 "[X]  Stok total baru lebih kecil dari jumlah alat yang sedang dipinjam"
             )
             return False
-        if nama_baru:
-            alat.set_nama(nama_baru)
-        if kategori is not None:
-            alat.set_kategori(kategori)
 
-        # Simpan permanen ke file alat.txt
-        self.simpan_data_alat()
-
-        self.catat_log(
-            f"Edit alat {alat.nama_alat} ({kode})"
+        nama_final = (
+            nama_baru if nama_baru else alat.nama_alat
         )
-        return True
-
-    def tambah_alat(self, kode, nama, id_kategori, stok):
-        if id_kategori not in self.__data_kategori:
-            print("[X]  Kategori tidak ditemukan")
-            return
-        if kode in self.__data_peralatan:
-            print("[X]  Kode alat sudah ada")
-            return
-        kategori = self.__data_kategori[id_kategori]
-        self.__data_peralatan[kode] = Peralatan(
-            kode, nama, kategori, stok
+        kat_final = (
+            kategori.id_kategori
+            if kategori is not None
+            else alat.kategori.id_kategori
         )
 
-        # Simpan permanen ke file alat.txt
-        self.simpan_data_alat()
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            sql = """
+                UPDATE alat
+                SET nama_alat = %s, id_kategori = %s, stok_total = %s, stok_tersedia = %s
+                WHERE kode_alat = %s
+            """
+            cursor.execute(
+                sql,
+                (
+                    nama_final,
+                    kat_final,
+                    alat.stok_total,
+                    alat.stok_tersedia,
+                    kode,
+                ),
+            )
+            conn.commit()
 
-        self.catat_log(
-            f"Tambah alat {nama} ({kode}) stok {stok}"
-        )
+            if nama_baru:
+                alat.set_nama(nama_baru)
+            if kategori is not None:
+                alat.set_kategori(kategori)
+
+            self.catat_log(
+                f"Edit alat {alat.nama_alat} ({kode})"
+            )
+            return True
+        except Exception as e:
+            conn.rollback()
+            alat.set_stok_total(stok_total_lama)
+            alat.stok_tersedia = stok_tersedia_lama
+            print(f"[X]  Gagal mengedit alat: {e}")
+            return False
+        finally:
+            cursor.close()
+            conn.close()
 
     def hapus_alat(self, kode):
         if kode not in self.__data_peralatan:
@@ -510,15 +552,46 @@ class SistemLaboratorium:
                             "[X]  Alat masih ada di peminjaman yang belum selesai"
                         )
                         return False
-        nama = self.__data_peralatan[kode].nama_alat
-        del self.__data_peralatan[kode]
 
-        # Simpan permanen ke file alat.txt
-        self.simpan_data_alat()
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM alat WHERE kode_alat = %s",
+                (kode,),
+            )
+            conn.commit()
 
-        self.catat_log(f"Hapus alat {nama} ({kode})")
-        return True
+            nama = self.__data_peralatan[kode].nama_alat
+            del self.__data_peralatan[kode]
+            self.catat_log(f"Hapus alat {nama} ({kode})")
+            return True
+        except Exception as e:
+            conn.rollback()
+            print(
+                f"[X]  Gagal menghapus alat (masih terhubung di riwayat transaksi): {e}"
+            )
+            return False
+        finally:
+            cursor.close()
+            conn.close()
 
+    def cari_alat_fleksibel(self, keyword):
+        keyword = keyword.lower()
+        hasil = []
+        for alat in self.__data_peralatan.values():
+            if (
+                keyword in alat.nama_alat.lower()
+                or keyword in alat.kode_alat.lower()
+                or keyword
+                in alat.kategori.nama_kategori.lower()
+            ):
+                hasil.append(alat)
+        return hasil
+
+    # =========================================================================
+    # TRANSAKSI PEMINJAMAN & PENGEMBALIAN
+    # =========================================================================
     def buat_transaksi(
         self, nim, list_alat_pinjam, durasi_hari=7
     ):
@@ -542,7 +615,6 @@ class SistemLaboratorium:
             len(self.__data_transaksi) + 1
         ).zfill(3)
 
-        # Kirim durasi_hari ke constructor TransaksiPeminjaman
         transaksi = TransaksiPeminjaman(
             id_trx, mhs, durasi_hari
         )
@@ -551,17 +623,75 @@ class SistemLaboratorium:
                 self.__data_peralatan[kode], jumlah
             )
 
-        self.__data_transaksi[id_trx] = transaksi
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            # 1. Insert Header Transaksi (objek datetime langsung diterima mysql-connector)
+            sql_trx = """
+                INSERT INTO transaksi_peminjaman
+                (id_transaksi, nim, tgl_pinjam, durasi_hari, batas_kembali, status_transaksi)
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """
+            cursor.execute(
+                sql_trx,
+                (
+                    id_trx,
+                    nim,
+                    transaksi.tgl_pinjam,
+                    transaksi.durasi_hari,
+                    transaksi.batas_kembali,
+                    transaksi.status_transaksi,
+                ),
+            )
 
-        # Simpan otomatis ke file teks secara permanen (Transaksi, Detail, dan Stok Alat)
-        self.simpan_data_transaksi()
-        self.simpan_data_detail_transaksi()
-        self.simpan_data_alat()  # Memperbarui stok alat yang berkurang
+            # 2. Insert Detail Peminjaman & Update Stok Tersedia Alat
+            sql_det = """
+                INSERT INTO detail_peminjaman
+                (id_transaksi, kode_alat, jumlah, jumlah_dikembalikan, status_detail, kondisi_kembali, tgl_kembali)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """
+            sql_upd_alat = """
+                UPDATE alat SET stok_tersedia = %s WHERE kode_alat = %s
+            """
 
-        self.catat_log(
-            f"Transaksi {id_trx} dibuat oleh {mhs.nama} (Durasi: {durasi_hari} hari)"
-        )
-        return transaksi
+            for detail in transaksi.daftar_detail:
+                alat = detail.alat
+                cursor.execute(
+                    sql_det,
+                    (
+                        id_trx,
+                        alat.kode_alat,
+                        detail.jumlah_pinjam,
+                        detail.jumlah_dikembalikan,
+                        detail.status,
+                        None,
+                        None,
+                    ),
+                )
+                cursor.execute(
+                    sql_upd_alat,
+                    (alat.stok_tersedia, alat.kode_alat),
+                )
+
+            conn.commit()
+            self.__data_transaksi[id_trx] = transaksi
+            self.catat_log(
+                f"Transaksi {id_trx} dibuat oleh {mhs.nama} (Durasi: {durasi_hari} hari)"
+            )
+            return transaksi
+
+        except Exception as e:
+            conn.rollback()
+            # Kembalikan stok di memori jika transaksi DB gagal
+            for detail in transaksi.daftar_detail:
+                detail.alat.update_stok(
+                    detail.jumlah_pinjam, "baik"
+                )
+            print(f"[X]  Gagal membuat transaksi: {e}")
+            return None
+        finally:
+            cursor.close()
+            conn.close()
 
     def cari_transaksi(self, keyword):
         keyword = keyword.lower()
@@ -584,40 +714,90 @@ class SistemLaboratorium:
 
         for detail in transaksi.daftar_detail:
             if detail.alat.kode_alat == kode_alat:
+                waktu_kembali = datetime.now()
                 berhasil = detail.proses_pengembalian(
-                    jumlah, kondisi, datetime.now()
+                    jumlah, kondisi, waktu_kembali
                 )
                 if berhasil:
-                    status = (
+                    status_trx = (
                         transaksi.update_status_transaksi()
                     )
+                    alat = detail.alat
 
-                    # Simpan otomatis perubahan status ke file teks
-                    self.simpan_data_transaksi()
-                    self.simpan_data_detail_transaksi()
-                    self.simpan_data_alat()  # Memperbarui stok alat jika kondisi baik kembali tersedia
+                    conn = DatabaseManager.get_connection()
+                    cursor = conn.cursor()
+                    try:
+                        # 1. Update detail_peminjaman
+                        sql_det = """
+                            UPDATE detail_peminjaman
+                            SET jumlah_dikembalikan = %s,
+                                status_detail = %s,
+                                kondisi_kembali = %s,
+                                tgl_kembali = %s
+                            WHERE id_transaksi = %s AND kode_alat = %s
+                        """
+                        cursor.execute(
+                            sql_det,
+                            (
+                                detail.jumlah_dikembalikan,
+                                detail.status,
+                                detail.kondisi_kembali,
+                                detail.tanggal_kembali,
+                                id_transaksi,
+                                kode_alat,
+                            ),
+                        )
 
-                    self.catat_log(
-                        f"{id_transaksi}: {kode_alat} x{jumlah} kembali ({kondisi}), status {status}"
-                    )
+                        # 2. Update status transaksi_peminjaman
+                        sql_trx = """
+                            UPDATE transaksi_peminjaman
+                            SET status_transaksi = %s
+                            WHERE id_transaksi = %s
+                        """
+                        cursor.execute(
+                            sql_trx,
+                            (status_trx, id_transaksi),
+                        )
+
+                        # 3. Update stok_tersedia & jumlah kondisi rusak di tabel alat
+                        sql_alat = """
+                            UPDATE alat
+                            SET stok_tersedia = %s,
+                                jumlah_rusak_ringan = %s,
+                                jumlah_rusak_berat = %s
+                            WHERE kode_alat = %s
+                        """
+                        cursor.execute(
+                            sql_alat,
+                            (
+                                alat.stok_tersedia,
+                                alat.jumlah_rusak_ringan,
+                                alat.jumlah_rusak_berat,
+                                kode_alat,
+                            ),
+                        )
+
+                        conn.commit()
+                        self.catat_log(
+                            f"{id_transaksi}: {kode_alat} x{jumlah} kembali ({kondisi}), status {status_trx}"
+                        )
+                    except Exception as e:
+                        conn.rollback()
+                        print(
+                            f"[X]  Gagal memperbarui pengembalian ke database: {e}"
+                        )
+                        return False
+                    finally:
+                        cursor.close()
+                        conn.close()
+
                 return berhasil
         return False
 
-    def cari_alat_fleksibel(self, keyword):
-        keyword = keyword.lower()
-        hasil = []
-        for alat in self.__data_peralatan.values():
-            if (
-                keyword in alat.nama_alat.lower()
-                or keyword in alat.kode_alat.lower()
-                or keyword
-                in alat.kategori.nama_kategori.lower()
-            ):
-                hasil.append(alat)
-        return hasil
-
+    # =========================================================================
+    # STATISTIK, EXPORT & LOGGING
+    # =========================================================================
     def get_statistik_peminjaman(self):
-        # 1. Menghitung jumlah transaksi aktif dan selesai
         trx_aktif = 0
         trx_selesai = 0
         for trx in self.data_transaksi.values():
@@ -626,7 +806,6 @@ class SistemLaboratorium:
             elif trx.status_transaksi.lower() == "selesai":
                 trx_selesai += 1
 
-        # 2. Menghitung alat yang paling sering dipinjam berdasarkan detail transaksi
         frekuensi_alat = {}
         for trx in self.data_transaksi.values():
             for d in trx.daftar_detail:
@@ -640,14 +819,12 @@ class SistemLaboratorium:
                     }
                 frekuensi_alat[kode_alat]["total"] += jumlah
 
-        # Urutkan alat berdasarkan total peminjaman terbanyak
         alat_terlaris = sorted(
             frekuensi_alat.values(),
             key=lambda x: x["total"],
             reverse=True,
         )
 
-        # 3. Menghitung mahasiswa yang paling sering meminjam
         frekuensi_mhs = {}
         for trx in self.data_transaksi.values():
             nim = trx.mahasiswa.nim
@@ -660,7 +837,6 @@ class SistemLaboratorium:
                 }
             frekuensi_mhs[nim]["total_trx"] += 1
 
-        # Urutkan mahasiswa berdasarkan jumlah transaksi terbanyak
         mhs_teraktif = sorted(
             frekuensi_mhs.values(),
             key=lambda x: x["total_trx"],
@@ -674,11 +850,229 @@ class SistemLaboratorium:
             "mhs_teraktif": mhs_teraktif,
         }
 
+    def export_laporan_transaksi_excel(
+        self,
+        nama_file=None,
+        status_transaksi=None,
+        nim=None,
+        tgl_mulai=None,
+        tgl_akhir=None,
+    ):
+        """Mengekspor data transaksi beserta detail alat ke Excel (.xlsx) dengan filter opsional."""
+        if not nama_file:
+            timestamp = datetime.now().strftime(
+                "%Y%m%d_%H%M%S"
+            )
+            nama_file = (
+                f"Laporan_Peminjaman_{timestamp}.xlsx"
+            )
+
+        header = [
+            "ID Transaksi",
+            "NIM",
+            "Nama Mahasiswa",
+            "Tgl Pinjam",
+            "Batas Kembali",
+            "Status Transaksi",
+            "Kode Alat",
+            "Nama Alat",
+            "Jumlah Pinjam",
+            "Jumlah Kembali",
+            "Status Alat",
+            "Kondisi Kembali",
+            "Tgl Kembali",
+        ]
+
+        rows = []
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        try:
+            sql = """
+                SELECT 
+                    t.id_transaksi,
+                    t.nim,
+                    m.nama AS nama_mahasiswa,
+                    t.tgl_pinjam,
+                    t.batas_kembali,
+                    t.status_transaksi,
+                    d.kode_alat,
+                    a.nama_alat,
+                    d.jumlah,
+                    d.jumlah_dikembalikan,
+                    d.status_detail,
+                    d.kondisi_kembali,
+                    d.tgl_kembali
+                FROM transaksi_peminjaman t
+                JOIN mahasiswa m ON t.nim = m.nim
+                JOIN detail_peminjaman d ON t.id_transaksi = d.id_transaksi
+                JOIN alat a ON d.kode_alat = a.kode_alat
+                WHERE 1=1
+            """
+            params = []
+
+            if status_transaksi in ("dipinjam", "selesai"):
+                sql += " AND t.status_transaksi = %s"
+                params.append(status_transaksi)
+
+            if nim:
+                sql += " AND t.nim = %s"
+                params.append(nim.strip().upper())
+
+            if tgl_mulai:
+                sql += " AND DATE(t.tgl_pinjam) >= %s"
+                params.append(tgl_mulai)
+
+            if tgl_akhir:
+                sql += " AND DATE(t.tgl_pinjam) <= %s"
+                params.append(tgl_akhir)
+
+            sql += " ORDER BY t.tgl_pinjam DESC, t.id_transaksi ASC"
+
+            cursor.execute(sql, tuple(params))
+            hasil_query = cursor.fetchall()
+
+            if not hasil_query:
+                print(
+                    "[i]  Tidak ada data transaksi yang cocok dengan filter."
+                )
+                return None
+
+            for r in hasil_query:
+                tgl_pinjam = (
+                    r["tgl_pinjam"].strftime(
+                        "%Y-%m-%d %H:%M"
+                    )
+                    if isinstance(r["tgl_pinjam"], datetime)
+                    else str(r["tgl_pinjam"])
+                )
+                batas_kembali = (
+                    r["batas_kembali"].strftime(
+                        "%Y-%m-%d %H:%M"
+                    )
+                    if isinstance(
+                        r["batas_kembali"], datetime
+                    )
+                    else str(r["batas_kembali"])
+                )
+                tgl_kembali = (
+                    r["tgl_kembali"].strftime(
+                        "%Y-%m-%d %H:%M"
+                    )
+                    if isinstance(
+                        r["tgl_kembali"], datetime
+                    )
+                    else (r["tgl_kembali"] or "-")
+                )
+
+                rows.append(
+                    [
+                        r["id_transaksi"],
+                        r["nim"],
+                        r["nama_mahasiswa"],
+                        tgl_pinjam,
+                        batas_kembali,
+                        r["status_transaksi"],
+                        r["kode_alat"],
+                        r["nama_alat"],
+                        r["jumlah"],
+                        r["jumlah_dikembalikan"],
+                        r["status_detail"],
+                        r["kondisi_kembali"] or "-",
+                        tgl_kembali,
+                    ]
+                )
+
+            path_hasil = FileManager.export_excel(
+                nama_file=nama_file,
+                nama_sheet="Laporan Peminjaman",
+                header=header,
+                rows=rows,
+            )
+            self.catat_log(
+                f"Export laporan transaksi ke Excel: {path_hasil}"
+            )
+            return path_hasil
+
+        except Exception as e:
+            print(
+                f"[X]  Gagal mengekspor laporan ke Excel: {e}"
+            )
+            return None
+        finally:
+            cursor.close()
+            conn.close()
+
+    def get_riwayat_peminjaman_mahasiswa(self, kata_kunci):
+        """
+        Mengambil riwayat peminjaman untuk satu atau banyak mahasiswa
+        berdasarkan NIM atau nama (dipisah koma atau spasi, atau berupa list/tuple).
+        Mengembalikan dict: {nim: {"mahasiswa": mhs, "transaksi": [trx, ...]}}
+        """
+        if isinstance(kata_kunci, (list, tuple, set)):
+            tokens = [
+                str(k).strip().lower()
+                for k in kata_kunci
+                if str(k).strip()
+            ]
+        else:
+            raw = str(kata_kunci).replace(",", " ")
+            tokens = [
+                t.strip().lower()
+                for t in raw.split()
+                if t.strip()
+            ]
+
+        if not tokens:
+            return {}
+
+        # Cocokkan mahasiswa yang sesuai dengan salah satu token (NIM atau nama)
+        mhs_cocok = {}
+        for nim, mhs in self.__data_mahasiswa.items():
+            nim_low = mhs.nim.lower()
+            nama_low = mhs.nama.lower()
+            if any(
+                tok == nim_low
+                or tok in nim_low
+                or tok in nama_low
+                for tok in tokens
+            ):
+                mhs_cocok[nim] = mhs
+
+        # Kelompokkan transaksi berdasarkan NIM mahasiswa yang cocok
+        hasil = {
+            nim: {"mahasiswa": mhs, "transaksi": []}
+            for nim, mhs in mhs_cocok.items()
+        }
+
+        for trx in self.__data_transaksi.values():
+            nim_trx = trx.mahasiswa.nim
+            if nim_trx in hasil:
+                hasil[nim_trx]["transaksi"].append(trx)
+
+        for nim in hasil:
+            hasil[nim]["transaksi"].sort(
+                key=lambda t: t.tgl_pinjam, reverse=True
+            )
+
+        return hasil
+
     def catat_log(self, aktivitas):
-        """Menambahkan log aktivitas baru dan menyimpannya secara permanen."""
+        """Menambahkan log aktivitas baru dan menyimpannya ke tabel log_activity."""
         log_baru = LogActivity(aktivitas)
         self.__logs.append(log_baru)
 
-        # Opsional: Jika ingin log tersimpan ke file 'log.txt' secara permanen
-        daftar_str = [log.get_log() for log in self.__logs]
-        FileManager.simpan_file("log.txt", daftar_str)
+        conn = DatabaseManager.get_connection()
+        cursor = conn.cursor()
+        try:
+            sql = "INSERT INTO log_activity (waktu, aktivitas) VALUES (%s, %s)"
+            cursor.execute(sql, (datetime.now(), aktivitas))
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            print(
+                f"[Peringatan] Gagal menyimpan log ke DB: {e}"
+            )
+        finally:
+            cursor.close()
+            conn.close()
